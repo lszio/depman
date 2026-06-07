@@ -223,6 +223,8 @@ export class TuiDashboard {
     const listHeight = this.engine.height - 7;
     switch (key) {
       case "\x1b[A": // Up
+      case "k":
+      case "K":
         if (this.selectedProjectPathIndex > 0) {
           this.selectedProjectPathIndex--;
           if (this.selectedProjectPathIndex < this.selectedProjectOffset) {
@@ -232,10 +234,42 @@ export class TuiDashboard {
         }
         break;
       case "\x1b[B": // Down
+      case "j":
+      case "J":
         if (this.selectedProjectPathIndex < this.projectPaths.length - 1) {
           this.selectedProjectPathIndex++;
           if (this.selectedProjectPathIndex >= this.selectedProjectOffset + listHeight) {
             this.selectedProjectOffset = this.selectedProjectPathIndex - listHeight + 1;
+          }
+          this.draw();
+        }
+        break;
+      case "g":
+        this.selectedProjectPathIndex = 0;
+        this.selectedProjectOffset = 0;
+        this.draw();
+        break;
+      case "G":
+        this.selectedProjectPathIndex = this.projectPaths.length - 1;
+        this.selectedProjectOffset = Math.max(0, this.projectPaths.length - listHeight);
+        this.draw();
+        break;
+      case "\x04": // Ctrl+D (half page down)
+        {
+          const scrollAmount = Math.max(1, Math.floor(listHeight / 2));
+          this.selectedProjectPathIndex = Math.min(this.projectPaths.length - 1, this.selectedProjectPathIndex + scrollAmount);
+          if (this.selectedProjectPathIndex >= this.selectedProjectOffset + listHeight) {
+            this.selectedProjectOffset = Math.min(this.projectPaths.length - listHeight, this.selectedProjectOffset + scrollAmount);
+          }
+          this.draw();
+        }
+        break;
+      case "\x15": // Ctrl+U (half page up)
+        {
+          const scrollAmount = Math.max(1, Math.floor(listHeight / 2));
+          this.selectedProjectPathIndex = Math.max(0, this.selectedProjectPathIndex - scrollAmount);
+          if (this.selectedProjectPathIndex < this.selectedProjectOffset) {
+            this.selectedProjectOffset = Math.max(0, this.selectedProjectOffset - scrollAmount);
           }
           this.draw();
         }
@@ -270,6 +304,8 @@ export class TuiDashboard {
       const listHeight = this.engine.height - 11;
       switch (key) {
         case "\x1b[A": // Up
+        case "k":
+        case "K":
           if (this.selectedDepIndex > 0) {
             this.selectedDepIndex--;
             if (this.selectedDepIndex < this.selectedDepOffset) {
@@ -281,6 +317,8 @@ export class TuiDashboard {
           }
           break;
         case "\x1b[B": // Down
+        case "j":
+        case "J":
           if (this.selectedDepIndex < this.dependenciesList.length - 1) {
             this.selectedDepIndex++;
             if (this.selectedDepIndex >= this.selectedDepOffset + listHeight) {
@@ -291,7 +329,51 @@ export class TuiDashboard {
             await this.triggerFetchVersions();
           }
           break;
+        case "g":
+          if (this.dependenciesList.length > 0) {
+            this.selectedDepIndex = 0;
+            this.selectedDepOffset = 0;
+            this.detailsScrollOffset = 0;
+            this.draw();
+            await this.triggerFetchVersions();
+          }
+          break;
+        case "G":
+          if (this.dependenciesList.length > 0) {
+            this.selectedDepIndex = this.dependenciesList.length - 1;
+            this.selectedDepOffset = Math.max(0, this.dependenciesList.length - listHeight);
+            this.detailsScrollOffset = 0;
+            this.draw();
+            await this.triggerFetchVersions();
+          }
+          break;
+        case "\x04": // Ctrl+D (half page down)
+          if (this.dependenciesList.length > 0) {
+            const scrollAmount = Math.max(1, Math.floor(listHeight / 2));
+            this.selectedDepIndex = Math.min(this.dependenciesList.length - 1, this.selectedDepIndex + scrollAmount);
+            if (this.selectedDepIndex >= this.selectedDepOffset + listHeight) {
+              this.selectedDepOffset = Math.min(this.dependenciesList.length - listHeight, this.selectedDepOffset + scrollAmount);
+            }
+            this.detailsScrollOffset = 0;
+            this.draw();
+            await this.triggerFetchVersions();
+          }
+          break;
+        case "\x15": // Ctrl+U (half page up)
+          if (this.dependenciesList.length > 0) {
+            const scrollAmount = Math.max(1, Math.floor(listHeight / 2));
+            this.selectedDepIndex = Math.max(0, this.selectedDepIndex - scrollAmount);
+            if (this.selectedDepIndex < this.selectedDepOffset) {
+              this.selectedDepOffset = Math.max(0, this.selectedDepOffset - scrollAmount);
+            }
+            this.detailsScrollOffset = 0;
+            this.draw();
+            await this.triggerFetchVersions();
+          }
+          break;
         case "\t": // Tab
+        case "l":
+        case "L":
           this.focusedPanel = "details";
           this.draw();
           break;
@@ -315,6 +397,8 @@ export class TuiDashboard {
         case "U":
           this.openUpdateDepModal();
           break;
+        case "h":
+        case "H":
         case "\x1b": // Escape (go back to projects)
           this.activeView = "projects";
           this.draw();
@@ -323,20 +407,29 @@ export class TuiDashboard {
     } else if (this.focusedPanel === "details") {
       switch (key) {
         case "\x1b[A": // Up (Scroll details)
+        case "k":
+        case "K":
           if (this.detailsScrollOffset > 0) {
             this.detailsScrollOffset--;
             this.draw();
           }
           break;
         case "\x1b[B": // Down (Scroll details)
+        case "j":
+        case "J":
           this.detailsScrollOffset++;
           this.draw();
           break;
         case "\t":
+        case "l":
+        case "L":
           this.focusedPanel = "logs";
           this.draw();
           break;
         case "\x1b[Z": // Shift+Tab
+        case "h":
+        case "H":
+        case "\x1b":
           this.focusedPanel = "dependencies";
           this.draw();
           break;
@@ -352,20 +445,20 @@ export class TuiDashboard {
         case "D":
           await this.deleteSelectedDependency();
           break;
-        case "\x1b":
-          this.focusedPanel = "dependencies";
-          this.draw();
-          break;
       }
     } else if (this.focusedPanel === "logs") {
       switch (key) {
         case "\x1b[A": // Up
+        case "k":
+        case "K":
           if (this.logScrollOffset > 0) {
             this.logScrollOffset--;
             this.draw();
           }
           break;
         case "\x1b[B": // Down
+        case "j":
+        case "J":
           if (this.logScrollOffset < this.logs.length - 1) {
             this.logScrollOffset++;
             this.draw();
@@ -376,6 +469,16 @@ export class TuiDashboard {
           this.draw();
           break;
         case "\x1b[Z": // Shift+Tab
+          this.focusedPanel = "details";
+          this.draw();
+          break;
+        case "h":
+        case "H":
+          this.focusedPanel = "dependencies";
+          this.draw();
+          break;
+        case "l":
+        case "L":
           this.focusedPanel = "details";
           this.draw();
           break;
@@ -390,16 +493,28 @@ export class TuiDashboard {
   private async handleConfigKey(key: string) {
     switch (key) {
       case "\x1b[A": // Up
+      case "k":
+      case "K":
         if (this.modalSelectIndex > 0) {
           this.modalSelectIndex--;
           this.draw();
         }
         break;
       case "\x1b[B": // Down
+      case "j":
+      case "J":
         if (this.modalSelectIndex < this.config.registries.length + 1) { // registries + Add option
           this.modalSelectIndex++;
           this.draw();
         }
+        break;
+      case "g":
+        this.modalSelectIndex = 0;
+        this.draw();
+        break;
+      case "G":
+        this.modalSelectIndex = this.config.registries.length;
+        this.draw();
         break;
       case "\r": // Enter
         if (this.modalSelectIndex === this.config.registries.length) {
@@ -424,6 +539,8 @@ export class TuiDashboard {
         }
         break;
       case "\x1b": // Escape
+      case "h":
+      case "H":
         this.activeView = "projects";
         this.draw();
         break;
@@ -436,16 +553,28 @@ export class TuiDashboard {
       const unSynced = this.getUnsyncedVersions();
       switch (key) {
         case "\x1b[A": // Up
+        case "k":
+        case "K":
           if (this.modalSelectIndex > 0) {
             this.modalSelectIndex--;
             this.draw();
           }
           break;
         case "\x1b[B": // Down
+        case "j":
+        case "J":
           if (this.modalSelectIndex < unSynced.length - 1) {
             this.modalSelectIndex++;
             this.draw();
           }
+          break;
+        case "g":
+          this.modalSelectIndex = 0;
+          this.draw();
+          break;
+        case "G":
+          this.modalSelectIndex = unSynced.length - 1;
+          this.draw();
           break;
         case "\r": // Enter (triggers sync)
           const versionToSync = unSynced[this.modalSelectIndex];
@@ -808,12 +937,11 @@ export class TuiDashboard {
     
     this.engine.writeString(2, 1, pathLabel, TuiEngine.FG_HIGHLIGHT, TuiEngine.BG_PANEL);
 
-    // Context instructions on right side of header
     const shortcuts = this.activeView === "projects"
-      ? "[R]eload List | [C]onfig | [Q]uit"
+      ? "[R]eload | [C]onfig | [Q]uit (Vim: j/k/g/G/Ctrl+d/u)"
       : this.activeView === "dashboard"
-      ? "[Tab] Switch Panel | [A]dd | [D]el | [U]pdate | [S]ync | [Esc] Projects"
-      : "[Esc] Back | [D]elete Registry | [Enter] Edit/Add";
+      ? "[Tab/h/l] Switch | [A]dd | [D]el | [U]pdate | [S]ync | [Esc/h] Back"
+      : "[Esc/h] Back | [D]el Registry | [Enter] Edit (Vim: j/k/g/G)";
     
     this.engine.writeString(w - shortcuts.length - 2, 1, shortcuts, TuiEngine.FG_SECONDARY, TuiEngine.BG_PANEL);
   }
