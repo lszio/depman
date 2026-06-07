@@ -2,6 +2,24 @@ import { readdir, stat } from "fs/promises";
 import { join, relative, resolve } from "path";
 import { existsSync } from "fs";
 
+export function safeParseJson(text: string): any {
+  // Remove multi-line comments
+  let cleaned = text.replace(/\/\*[\s\S]*?\*\//g, "");
+  // Remove single line comments (keeping URLs safe)
+  cleaned = cleaned.split("\n").map(line => {
+    const idx = line.indexOf("//");
+    if (idx === -1) return line;
+    const before = line.substring(0, idx);
+    if (before.match(/https?:$/)) {
+      return line;
+    }
+    return before;
+  }).join("\n");
+  // Remove trailing commas
+  cleaned = cleaned.replace(/,\s*([}\]])/g, "$1");
+  return JSON.parse(cleaned);
+}
+
 export interface DependencyInfo {
   name: string;
   type: "prod" | "dev" | "peer" | "transitive";
@@ -79,7 +97,7 @@ async function parseBunLock(lockPath: string): Promise<Record<string, { version:
   const resolved: Record<string, { version: string; deps: string[] }> = {};
   try {
     const text = await Bun.file(lockPath).text();
-    const data = JSON.parse(text);
+    const data = safeParseJson(text);
     if (data.packages) {
       for (const [key, val] of Object.entries(data.packages)) {
         // Format of val: [ "name@version", "", { dependencies: { ... } }, "integrity" ]
@@ -109,7 +127,7 @@ async function parsePackageLock(lockPath: string): Promise<Record<string, { vers
   const resolved: Record<string, { version: string; deps: string[] }> = {};
   try {
     const text = await Bun.file(lockPath).text();
-    const data = JSON.parse(text);
+    const data = safeParseJson(text);
 
     // v2/v3 support
     if (data.packages) {
@@ -287,7 +305,7 @@ async function scanNodeModules(dir: string): Promise<Record<string, { version: s
           if (existsSync(pkgJsonPath)) {
             try {
               const text = await Bun.file(pkgJsonPath).text();
-              const json = JSON.parse(text);
+              const json = safeParseJson(text);
               const version = json.version || "0.0.0";
               const deps = json.dependencies ? Object.keys(json.dependencies) : [];
               resolved[pkgName] = { version, deps };
@@ -452,7 +470,7 @@ export async function loadProject(projectRoot: string): Promise<ProjectInfo> {
   }
 
   const text = await Bun.file(pkgJsonPath).text();
-  const pkgJson = JSON.parse(text);
+  const pkgJson = safeParseJson(text);
   const name = pkgJson.name || relative(join(projectRoot, ".."), projectRoot) || "unnamed-project";
 
   // Determine package manager

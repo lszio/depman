@@ -14,7 +14,13 @@ export class TuiDashboard {
   private selectedProjectPathIndex: number = 0;
   private selectedProjectOffset: number = 0;
   private currentProject: ProjectInfo | null = null;
-  private dependenciesList: DependencyInfo[] = [];
+  private dependenciesList: (DependencyInfo & {
+    depth?: number;
+    path?: string;
+    hasChildren?: boolean;
+    isExpanded?: boolean;
+  })[] = [];
+  private expandedPaths: Set<string> = new Set<string>();
 
   private activeView: "projects" | "dashboard" | "config" = "projects";
   private focusedPanel: "dependencies" | "details" | "logs" = "dependencies";
@@ -135,16 +141,153 @@ export class TuiDashboard {
 
   private refreshDepsList() {
     if (!this.currentProject) return;
-    
-    // Sort: Production first, then dev, then peer, then transitive
-    // Within type, sort alphabetically
+
+    const visibleList: any[] = [];
+    const project = this.currentProject;
+
+    // 1. Identify all direct/root dependencies
+    const rootDeps = Object.values(project.dependencies).filter(
+      (d) => d.type !== "transitive"
+    );
+
+    // Find all reachable package names from these root dependencies to detect orphans
+    const reachable = new Set<string>();
+    const visitReachable = (name: string) => {
+      if (reachable.has(name)) return;
+      reachable.add(name);
+      const depInfo = project.dependencies[name];
+      if (depInfo && depInfo.dependencies) {
+        for (const child of depInfo.dependencies) {
+          visitReachable(child);
+        }
+      }
+    };
+    for (const rootDep of rootDeps) {
+      visitReachable(rootDep.name);
+    }
+
+    // Any dependency in project.dependencies that is transitive and NOT reachable
+    // is an orphan/undeclared dependency, so it should be shown at root level.
+    const orphanDeps = Object.values(project.dependencies).filter(
+      (d) => d.type === "transitive" && !reachable.has(d.name)
+    );
+
+    // Combine root nodes
+    const rootNodes = [...rootDeps, ...orphanDeps];
+
+    // Sort root nodes: prod -> dev -> peer -> transitive
     const typeWeight = { prod: 1, dev: 2, peer: 3, transitive: 4 };
-    this.dependenciesList = Object.values(this.currentProject.dependencies).sort((a, b) => {
+    rootNodes.sort((a, b) => {
       const wA = typeWeight[a.type];
       const wB = typeWeight[b.type];
       if (wA !== wB) return wA - wB;
       return a.name.localeCompare(b.name);
     });
+
+    // 2. Helper to recursively add node and its children if expanded
+    const addNode = (dep: DependencyInfo, depth: number, parentPath: string) => {
+      const nodePath = parentPath ? `${parentPath} > ${dep.name}` : dep.name;
+      const hasChildren = dep.dependencies && dep.dependencies.length > 0;
+      const isExpanded = this.expandedPaths.has(nodePath);
+
+      visibleList.push({
+        ...dep,
+        depth,
+        path: nodePath,
+        hasChildren,
+        isExpanded,
+      });
+
+      if (hasChildren && isExpanded) {
+        // Sort children alphabetically
+        const sortedChildren = [...dep.dependencies].sort((a, b) => a.localeCompare(b));
+        for (const childName of sortedChildren) {
+          let childDep = project.dependencies[childName];
+          if (!childDep) {
+            childDep = {
+              name: childName,
+              type: "transitive",
+              installedVersion: undefined,
+              declaredVersion: undefined,
+              importedBy: [],
+              dependencies: [],
+            };
+          }
+          addNode(childDep, depth + 1, nodePath);
+        }
+      }
+    };
+
+    for (const rootNode of rootNodes) {
+      addNode(rootNode, 0, "");
+    }
+
+    this.dependenciesList = visibleList;
+  }
+
+  private getDetailsLines(dep: any): { text: string; fg: string; bold?: boolean }[] {
+    const lines: { text: string; fg: string; bold?: boolean }[] = [];
+    if (!dep) return lines;
+
+    lines.push({ text: `Package: ${dep.name}`, fg: TuiEngine.FG_HIGHLIGHT, bold: true });
+    lines.push({ text: `Type: ${dep.type.toUpperCase()}`, fg: dep.type === "prod" ? TuiEngine.FG_SUCCESS : dep.type === "dev" ? TuiEngine.FG_WARNING : TuiEngine.FG_SECONDARY });
+    lines.push({ text: `Declared version: ${dep.declaredVersion || "N/A (transitive)"}`, fg: TuiEngine.FG_PRIMARY });
+    lines.push({ text: `Installed version: ${dep.installedVersion || "not installed"}`, fg: dep.installedVersion ? TuiEngine.FG_PRIMARY : TuiEngine.FG_ERROR });
+    lines.push({ text: "", fg: TuiEngine.FG_PRIMARY });
+
+    // Usage scan results
+    lines.push({ text: `Codebase Usage (Direct imports):`, fg: TuiEngine.FG_HIGHLIGHT, bold: true });
+    if (!dep.importedBy || dep.importedBy.length === 0) {
+      lines.push({ text: "  No direct import statements found in codebase.", fg: TuiEngine.FG_WARNING });
+    } else {
+      for (const file of dep.importedBy) {
+        lines.push({ text: `  - ${file}`, fg: TuiEngine.FG_PRIMARY });
+      }
+    }
+    lines.push({ text: "", fg: TuiEngine.FG_PRIMARY });
+
+    // Registry Version Check & Sync status
+    lines.push({ text: `Registry Versions & Sync Status:`, fg: TuiEngine.FG_HIGHLIGHT, bold: true });
+    
+    // Find local registry config
+    const localRegConfig = this.config.registries.find(r => !r.url.includes("registry.npmjs.org")) || this.config.registries[0];
+    lines.push({ text: `  Local Source: ${localRegConfig ? localRegConfig.name : "None configured"}`, fg: TuiEngine.FG_SECONDARY });
+    
+    if (this.versionsLoading) {
+      lines.push({ text: "  Loading registry metadata...", fg: TuiEngine.FG_WARNING });
+    } else if (this.versionsError) {
+      lines.push({ text: `  Error fetching versions: ${this.versionsError}`, fg: TuiEngine.FG_ERROR });
+    } else {
+      const latestOfficial = this.officialVersions[this.officialVersions.length - 1] || "unknown";
+      const latestLocal = this.localVersions[this.localVersions.length - 1] || "not published";
+      
+      lines.push({ text: `  - Latest Official (NPM): ${latestOfficial}`, fg: TuiEngine.FG_PRIMARY });
+      lines.push({ text: `  - Latest Local Source:  ${latestLocal}`, fg: latestLocal === "not published" ? TuiEngine.FG_WARNING : TuiEngine.FG_PRIMARY });
+      
+      const unSyncedCount = this.getUnsyncedVersions().length;
+      if (unSyncedCount > 0) {
+        lines.push({ text: `  - ${unSyncedCount} official versions are missing locally!`, fg: TuiEngine.FG_WARNING });
+        lines.push({ text: `    Press [S] to synchronize missing versions.`, fg: TuiEngine.FG_HIGHLIGHT });
+      } else {
+        lines.push({ text: `  - Local source is fully up to date.`, fg: TuiEngine.FG_SUCCESS });
+      }
+    }
+    lines.push({ text: "", fg: TuiEngine.FG_PRIMARY });
+
+    // Sub-dependencies (Transitive relations)
+    const subDeps = dep.dependencies || [];
+    lines.push({ text: `Sub-dependencies (${subDeps.length}):`, fg: TuiEngine.FG_HIGHLIGHT, bold: true });
+    if (subDeps.length === 0) {
+      lines.push({ text: "  No sub-dependencies.", fg: TuiEngine.FG_MUTED });
+    } else {
+      for (const child of subDeps) {
+        const childInstalled = this.currentProject?.dependencies[child]?.installedVersion;
+        const instLabel = childInstalled ? `@${childInstalled}` : " (missing)";
+        lines.push({ text: `  - ${child}${instLabel}`, fg: childInstalled ? TuiEngine.FG_PRIMARY : TuiEngine.FG_ERROR });
+      }
+    }
+
+    return lines;
   }
 
   private async triggerFetchVersions() {
@@ -371,6 +514,24 @@ export class TuiDashboard {
             await this.triggerFetchVersions();
           }
           break;
+        case " ": // Space
+        case "\r": // Enter
+          {
+            const selectedNode = this.dependenciesList[this.selectedDepIndex] as any;
+            if (selectedNode && selectedNode.hasChildren) {
+              if (this.expandedPaths.has(selectedNode.path)) {
+                this.expandedPaths.delete(selectedNode.path);
+                this.addLog(`Collapsed ${selectedNode.name}`);
+              } else {
+                this.expandedPaths.add(selectedNode.path);
+                this.addLog(`Expanded ${selectedNode.name}`);
+              }
+              this.refreshDepsList();
+              this.selectedDepIndex = Math.min(this.selectedDepIndex, this.dependenciesList.length - 1);
+              this.draw();
+            }
+          }
+          break;
         case "\t": // Tab
         case "l":
         case "L":
@@ -417,8 +578,16 @@ export class TuiDashboard {
         case "\x1b[B": // Down (Scroll details)
         case "j":
         case "J":
-          this.detailsScrollOffset++;
-          this.draw();
+          {
+            const dep = this.dependenciesList[this.selectedDepIndex];
+            const lines = this.getDetailsLines(dep);
+            const listHeight = this.engine.height - 10;
+            const maxScroll = Math.max(0, lines.length - listHeight);
+            if (this.detailsScrollOffset < maxScroll) {
+              this.detailsScrollOffset++;
+              this.draw();
+            }
+          }
           break;
         case "\t":
         case "l":
@@ -459,9 +628,12 @@ export class TuiDashboard {
         case "\x1b[B": // Down
         case "j":
         case "J":
-          if (this.logScrollOffset < this.logs.length - 1) {
-            this.logScrollOffset++;
-            this.draw();
+          {
+            const maxLogScroll = Math.max(0, this.logs.length - 3);
+            if (this.logScrollOffset < maxLogScroll) {
+              this.logScrollOffset++;
+              this.draw();
+            }
           }
           break;
         case "\t":
@@ -940,7 +1112,7 @@ export class TuiDashboard {
     const shortcuts = this.activeView === "projects"
       ? "[R]eload | [C]onfig | [Q]uit (Vim: j/k/g/G/Ctrl+d/u)"
       : this.activeView === "dashboard"
-      ? "[Tab/h/l] Switch | [A]dd | [D]el | [U]pdate | [S]ync | [Esc/h] Back"
+      ? "[Tab/h/l] Switch | [Space] Toggle | [A]dd | [D]el | [U]pdate | [S]ync | [Esc/h] Back"
       : "[Esc/h] Back | [D]el Registry | [Enter] Edit (Vim: j/k/g/G)";
     
     this.engine.writeString(w - shortcuts.length - 2, 1, shortcuts, TuiEngine.FG_SECONDARY, TuiEngine.BG_PANEL);
@@ -1038,7 +1210,17 @@ export class TuiDashboard {
       const cursor = isSelected ? "> " : "  ";
       
       // Construct row items formatted to fit column widths
-      const namePart = dep.name.padEnd(headers[0].width, " ");
+      let displayName = dep.name;
+      if (dep.depth !== undefined) {
+        let prefix = "  ".repeat(dep.depth);
+        if (dep.hasChildren) {
+          prefix += dep.isExpanded ? "▼ " : "▶ ";
+        } else {
+          prefix += "• ";
+        }
+        displayName = prefix + dep.name;
+      }
+      const namePart = displayName.padEnd(headers[0].width, " ");
       const typePart = typeLabel.padEnd(headers[1].width, " ");
       const instPart = (dep.installedVersion || "missing").padEnd(headers[2].width, " ");
       const declPart = (dep.declaredVersion || "lockfile").padEnd(headers[3].width, " ");
@@ -1080,65 +1262,7 @@ export class TuiDashboard {
       return;
     }
 
-    // Scrollable details buffer
-    const lines: { text: string; fg: string; bold?: boolean }[] = [];
-
-    lines.push({ text: `Package: ${dep.name}`, fg: TuiEngine.FG_HIGHLIGHT, bold: true });
-    lines.push({ text: `Type: ${dep.type.toUpperCase()}`, fg: dep.type === "prod" ? TuiEngine.FG_SUCCESS : dep.type === "dev" ? TuiEngine.FG_WARNING : TuiEngine.FG_SECONDARY });
-    lines.push({ text: `Declared version: ${dep.declaredVersion || "N/A (transitive)"}`, fg: TuiEngine.FG_PRIMARY });
-    lines.push({ text: `Installed version: ${dep.installedVersion || "not installed"}`, fg: dep.installedVersion ? TuiEngine.FG_PRIMARY : TuiEngine.FG_ERROR });
-    lines.push({ text: "", fg: TuiEngine.FG_PRIMARY });
-
-    // Usage scan results
-    lines.push({ text: `Codebase Usage (Direct imports):`, fg: TuiEngine.FG_HIGHLIGHT, bold: true });
-    if (dep.importedBy.length === 0) {
-      lines.push({ text: "  No direct import statements found in codebase.", fg: TuiEngine.FG_WARNING });
-    } else {
-      for (const file of dep.importedBy) {
-        lines.push({ text: `  - ${file}`, fg: TuiEngine.FG_PRIMARY });
-      }
-    }
-    lines.push({ text: "", fg: TuiEngine.FG_PRIMARY });
-
-    // Registry Version Check & Sync status
-    lines.push({ text: `Registry Versions & Sync Status:`, fg: TuiEngine.FG_HIGHLIGHT, bold: true });
-    
-    // Find local registry config
-    const localRegConfig = this.config.registries.find(r => !r.url.includes("registry.npmjs.org")) || this.config.registries[0];
-    lines.push({ text: `  Local Source: ${localRegConfig ? localRegConfig.name : "None configured"}`, fg: TuiEngine.FG_SECONDARY });
-    
-    if (this.versionsLoading) {
-      lines.push({ text: "  Loading registry metadata...", fg: TuiEngine.FG_WARNING });
-    } else if (this.versionsError) {
-      lines.push({ text: `  Error fetching versions: ${this.versionsError}`, fg: TuiEngine.FG_ERROR });
-    } else {
-      const latestOfficial = this.officialVersions[this.officialVersions.length - 1] || "unknown";
-      const latestLocal = this.localVersions[this.localVersions.length - 1] || "not published";
-      
-      lines.push({ text: `  - Latest Official (NPM): ${latestOfficial}`, fg: TuiEngine.FG_PRIMARY });
-      lines.push({ text: `  - Latest Local Source:  ${latestLocal}`, fg: latestLocal === "not published" ? TuiEngine.FG_WARNING : TuiEngine.FG_PRIMARY });
-      
-      const unSyncedCount = this.getUnsyncedVersions().length;
-      if (unSyncedCount > 0) {
-        lines.push({ text: `  - ${unSyncedCount} official versions are missing locally!`, fg: TuiEngine.FG_WARNING });
-        lines.push({ text: `    Press [S] to synchronize missing versions.`, fg: TuiEngine.FG_HIGHLIGHT });
-      } else {
-        lines.push({ text: `  - Local source is fully up to date.`, fg: TuiEngine.FG_SUCCESS });
-      }
-    }
-    lines.push({ text: "", fg: TuiEngine.FG_PRIMARY });
-
-    // Sub-dependencies (Transitive relations)
-    lines.push({ text: `Sub-dependencies (${dep.dependencies.length}):`, fg: TuiEngine.FG_HIGHLIGHT, bold: true });
-    if (dep.dependencies.length === 0) {
-      lines.push({ text: "  No sub-dependencies.", fg: TuiEngine.FG_MUTED });
-    } else {
-      for (const child of dep.dependencies) {
-        const childInstalled = this.currentProject?.dependencies[child]?.installedVersion;
-        const instLabel = childInstalled ? `@${childInstalled}` : " (missing)";
-        lines.push({ text: `  - ${child}${instLabel}`, fg: childInstalled ? TuiEngine.FG_PRIMARY : TuiEngine.FG_ERROR });
-      }
-    }
+    const lines = this.getDetailsLines(dep);
 
     // Render lines with scrolling
     const listHeight = h - 2;
