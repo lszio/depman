@@ -1,0 +1,198 @@
+import { homedir } from "os";
+import { join } from "path";
+import { existsSync } from "fs";
+
+export interface RegistryConfig {
+  name: string;
+  url: string;
+  token?: string;
+}
+
+export interface DepmanConfig {
+  registries: RegistryConfig[];
+  workspaces: string[];
+}
+
+const CONFIG_FILE = join(homedir(), ".depmanrc.json");
+
+const DEFAULT_CONFIG: DepmanConfig = {
+  registries: [
+    {
+      name: "npm",
+      url: "https://registry.npmjs.org",
+    },
+  ],
+  workspaces: [process.cwd()],
+};
+
+/**
+ * Loads the global depman configuration.
+ * Creates a default one if it doesn't exist.
+ */
+export async function loadConfig(): Promise<DepmanConfig> {
+  try {
+    if (existsSync(CONFIG_FILE)) {
+      const file = Bun.file(CONFIG_FILE);
+      const data = await file.json();
+      return {
+        registries: data.registries || DEFAULT_CONFIG.registries,
+        workspaces: data.workspaces || DEFAULT_CONFIG.workspaces,
+      };
+    }
+  } catch (e) {
+    // Fallback to default if there is a parsing error
+  }
+  
+  // Write default config
+  await saveConfig(DEFAULT_CONFIG);
+  return DEFAULT_CONFIG;
+}
+
+/**
+ * Saves the global configuration.
+ */
+export async function saveConfig(config: DepmanConfig): Promise<void> {
+  const file = Bun.file(CONFIG_FILE);
+  await Bun.write(file, JSON.stringify(config, null, 2));
+}
+
+/**
+ * Parsed .npmrc / .yarnrc configuration.
+ */
+export interface RcConfig {
+  registry?: string;
+  tokens: Record<string, string>; // Maps registry URLs to tokens
+}
+
+/**
+ * Reads local and user-level .npmrc files to extract registry settings and auth tokens.
+ */
+export async function loadRcConfig(projectRoot: string): Promise<RcConfig> {
+  const rcConfig: RcConfig = {
+    tokens: {},
+  };
+
+  const npmrcPaths = [
+    join(homedir(), ".npmrc"),
+    join(projectRoot, ".npmrc"),
+  ];
+
+  for (const path of npmrcPaths) {
+    if (existsSync(path)) {
+      try {
+        const text = await Bun.file(path).text();
+        const lines = text.split(/\r?\n/);
+        for (const line of lines) {
+          const trimmed = line.trim();
+          if (!trimmed || trimmed.startsWith("#") || trimmed.startsWith(";")) {
+            continue;
+          }
+
+          const eqIdx = trimmed.indexOf("=");
+          if (eqIdx === -1) continue;
+
+          const key = trimmed.substring(0, eqIdx).trim();
+          const value = trimmed.substring(eqIdx + 1).trim();
+
+          if (key === "registry") {
+            rcConfig.registry = value;
+          } else if (key.includes(":_authToken")) {
+            // Format: //registry.npmjs.org/:_authToken=npm_xyz
+            // Or: registry.npmjs.org/:_authToken=npm_xyz
+            const parts = key.split(":_authToken");
+            let regUrl = parts[0] ?? "";
+            // Normalize registry URL
+            if (!regUrl.startsWith("http://") && !regUrl.startsWith("https://")) {
+              if (regUrl.startsWith("//")) {
+                regUrl = "https:" + regUrl;
+              } else {
+                regUrl = "https://" + regUrl;
+              }
+            }
+            // Ensure trailing slash
+            if (!regUrl.endsWith("/")) {
+              regUrl += "/";
+            }
+            rcConfig.tokens[regUrl] = value;
+          } else if (key.includes(":_auth")) {
+            // Alternate token/auth encoding (sometimes base64 user:pass)
+            const parts = key.split(":_auth");
+            let regUrl = parts[0] ?? "";
+            if (!regUrl.startsWith("http://") && !regUrl.startsWith("https://")) {
+              if (regUrl.startsWith("//")) {
+                regUrl = "https:" + regUrl;
+              } else {
+                regUrl = "https://" + regUrl;
+              }
+            }
+            if (!regUrl.endsWith("/")) {
+              regUrl += "/";
+            }
+            rcConfig.tokens[regUrl] = value;
+          }
+        }
+      } catch (e) {
+        // Ignore parsing errors for individual files
+      }
+    }
+  }
+
+  // Also try to check .yarnrc.yml (Yarn Berry)
+  const yarnrcPath = join(projectRoot, ".yarnrc.yml");
+  if (existsSync(yarnrcPath)) {
+    try {
+      const text = await Bun.file(yarnrcPath).text();
+      // Simple yaml parsing using lines
+      const lines = text.split(/\r?\n/);
+      let inNpmRegistries = false;
+      let currentRegistry = "";
+      
+      for (const line of lines) {
+        const indent = line.search(/\S/);
+        const trimmed = line.trim();
+        if (!trimmed || trimmed.startsWith("#")) continue;
+
+        if (trimmed.startsWith("npmRegistryServer:")) {
+          const parts = trimmed.split("npmRegistryServer:");
+          const rawVal = parts[1];
+          if (rawVal) {
+            const val = rawVal.trim().replace(/['"]/g, "");
+            rcConfig.registry = val;
+          }
+        }
+
+        // Parse token structure in yarnrc.yml:
+        // npmRegistries:
+        //   "https://registry.yarnpkg.com":
+        //     npmAuthToken: "xyz"
+        if (trimmed.startsWith("npmRegistries:")) {
+          inNpmRegistries = true;
+          continue;
+        }
+
+        if (inNpmRegistries) {
+          if (indent === 0 && !trimmed.startsWith("npmRegistries:")) {
+            inNpmRegistries = false;
+          } else if (indent === 2 && trimmed.endsWith(":")) {
+            currentRegistry = trimmed.slice(0, -1).trim().replace(/['"]/g, "");
+            if (!currentRegistry.endsWith("/")) currentRegistry += "/";
+          } else if (indent === 4 && trimmed.startsWith("npmAuthToken:")) {
+            const parts = trimmed.split("npmAuthToken:");
+            const rawToken = parts[1];
+            if (rawToken) {
+              const token = rawToken.trim().replace(/['"]/g, "");
+              if (currentRegistry) {
+                rcConfig.tokens[currentRegistry] = token;
+              }
+            }
+          }
+        }
+      }
+
+    } catch (e) {
+      // Ignore
+    }
+  }
+
+  return rcConfig;
+}

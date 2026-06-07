@@ -1,8 +1,21 @@
 {
   "name": "depman",
-  "module": "index.ts",
+  "version": "1.0.0",
+  "description": "Project dependency manager and visualizer TUI + SDK",
   "type": "module",
-  "private": true,
+  "main": "./dist/sdk/sdk.js",
+  "types": "./dist/sdk/sdk.d.ts",
+  "bin": {
+    "depman": "./dist/cli/index.js"
+  },
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "start": "bun index.ts",
+    "typecheck": "bunx tsc --noEmit",
+    "build": "bun run scripts/build.ts"
+  },
   "devDependencies": {
     "@types/bun": "latest"
   },
