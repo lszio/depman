@@ -77,6 +77,9 @@ The dashboard view contains three panels: **Dependencies List** (left), **Depend
 depman <command> [options]
 ```
 
+**Global Options**:
+- `--cwd <path>`: Specifies the workspace root directory to scan (defaults to the current working directory).
+
 ### 1. `depman check`
 Scans and checks project dependencies for problems.
 
@@ -147,11 +150,12 @@ for (const path of workspacePaths) {
 }
 ```
 
----
+## ⚙️ Configuration Files
 
-## ⚙️ Configuration File (`~/.depmanrc.json`)
+`depman` supports both global and local configurations. 
 
-On startup, `depman` creates a global configuration file at `~/.depmanrc.json`. You can modify it to configure default registries and workspace scanning paths.
+### 1. Global Configuration (`~/config/depman/config.json`)
+On startup, `depman` creates a global configuration file at `~/config/depman/config.json`. You can modify it to configure default package registries.
 
 ```json
 {
@@ -165,13 +169,12 @@ On startup, `depman` creates a global configuration file at `~/.depmanrc.json`. 
       "url": "http://localhost:4873",
       "token": "npm_xyz123"
     }
-  ],
-  "workspaces": [
-    "/home/user/Projects/my-monorepo",
-    "/home/user/Projects/another-project"
   ]
 }
 ```
+
+### 2. Local Configuration (`.depman.json`)
+You can place a `.depman.json` file in the root directory of your workspace (e.g. adjacent to your package manager lockfiles). Any configuration in `.depman.json` (such as project-specific registry endpoints or tokens) will override/extend the global configuration settings.
 
 ---
 

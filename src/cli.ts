@@ -10,12 +10,14 @@ export interface CliCheckOptions {
   failOnMissing?: boolean;
   fail?: boolean;
   project?: string;
+  cwd?: string;
 }
 
 export interface CliSyncOptions {
   src?: string;
   dest?: string;
   token?: string;
+  cwd?: string;
 }
 
 // Colors for console output
@@ -27,7 +29,8 @@ const YELLOW = "\x1b[33m";
 const CYAN = "\x1b[36m";
 
 export async function cliCheck(options: CliCheckOptions) {
-  const config = await loadConfig();
+  const cwd = options.cwd ? resolve(options.cwd) : process.cwd();
+  const config = await loadConfig(cwd);
   let projectPaths: string[] = [];
 
   if (options.project) {
@@ -38,7 +41,7 @@ export async function cliCheck(options: CliCheckOptions) {
     }
     projectPaths = [absPath];
   } else {
-    projectPaths = await scanWorkspaces(config.workspaces);
+    projectPaths = await scanWorkspaces([cwd]);
   }
 
   if (projectPaths.length === 0) {
@@ -129,9 +132,10 @@ export async function cliCheck(options: CliCheckOptions) {
   }
 }
 
-export async function cliList() {
-  const config = await loadConfig();
-  const projectPaths = await scanWorkspaces(config.workspaces);
+export async function cliList(options: { cwd?: string } = {}) {
+  const cwd = options.cwd ? resolve(options.cwd) : process.cwd();
+  const config = await loadConfig(cwd);
+  const projectPaths = await scanWorkspaces([cwd]);
 
   if (projectPaths.length === 0) {
     console.log(`${YELLOW}No projects found.${RESET}`);
@@ -175,8 +179,9 @@ export async function cliList() {
 }
 
 export async function cliSync(packageName: string, version: string, options: CliSyncOptions) {
-  const config = await loadConfig();
-  const rcConfig = await loadRcConfig(process.cwd());
+  const cwd = options.cwd ? resolve(options.cwd) : process.cwd();
+  const config = await loadConfig(cwd);
+  const rcConfig = await loadRcConfig(cwd);
 
   const srcRegistry = options.src || "https://registry.npmjs.org";
   

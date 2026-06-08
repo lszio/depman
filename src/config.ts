@@ -1,6 +1,7 @@
 import { homedir } from "os";
 import { join } from "path";
-import { existsSync } from "fs";
+import { existsSync, mkdirSync } from "fs";
+import { dirname } from "path";
 
 export interface RegistryConfig {
   name: string;
@@ -10,10 +11,9 @@ export interface RegistryConfig {
 
 export interface DepmanConfig {
   registries: RegistryConfig[];
-  workspaces: string[];
 }
 
-const CONFIG_FILE = join(homedir(), ".depmanrc.json");
+const GLOBAL_CONFIG_FILE = join(homedir(), "config", "depman", "config.json");
 
 const DEFAULT_CONFIG: DepmanConfig = {
   registries: [
@@ -22,37 +22,98 @@ const DEFAULT_CONFIG: DepmanConfig = {
       url: "https://registry.npmjs.org",
     },
   ],
-  workspaces: [process.cwd()],
 };
 
 /**
- * Loads the global depman configuration.
- * Creates a default one if it doesn't exist.
+ * Loads the depman configuration by merging global configuration
+ * (~/config/depman/config.json) and local configuration (.depman.json).
  */
-export async function loadConfig(): Promise<DepmanConfig> {
+export async function loadConfig(cwd: string = process.cwd()): Promise<DepmanConfig> {
+  const localConfigFile = join(cwd, ".depman.json");
+  
+  let globalConfig: DepmanConfig = { registries: [] };
+  let hasGlobal = false;
+
+  // 1. Load global config
   try {
-    if (existsSync(CONFIG_FILE)) {
-      const file = Bun.file(CONFIG_FILE);
+    if (existsSync(GLOBAL_CONFIG_FILE)) {
+      const file = Bun.file(GLOBAL_CONFIG_FILE);
       const data = await file.json();
-      return {
-        registries: data.registries || DEFAULT_CONFIG.registries,
-        workspaces: data.workspaces || DEFAULT_CONFIG.workspaces,
+      globalConfig = {
+        registries: data.registries || [],
+      };
+      hasGlobal = true;
+    }
+  } catch (e) {
+    // Ignore parsing errors, fallback to empty
+  }
+
+  if (!hasGlobal && !existsSync(localConfigFile)) {
+    // Write default config globally if no config exists anywhere
+    globalConfig = DEFAULT_CONFIG;
+    await saveConfig(globalConfig, cwd, "global");
+  }
+
+  // 2. Load local config
+  let localConfig: DepmanConfig = { registries: [] };
+  try {
+    if (existsSync(localConfigFile)) {
+      const file = Bun.file(localConfigFile);
+      const data = await file.json();
+      localConfig = {
+        registries: data.registries || [],
       };
     }
   } catch (e) {
-    // Fallback to default if there is a parsing error
+    // Ignore parsing errors, fallback to empty
   }
+
+  // 3. Merge configurations
+  const mergedRegistriesMap = new Map<string, RegistryConfig>();
   
-  // Write default config
-  await saveConfig(DEFAULT_CONFIG);
-  return DEFAULT_CONFIG;
+  for (const reg of globalConfig.registries) {
+    mergedRegistriesMap.set(reg.url.replace(/\/$/, ""), reg);
+  }
+  for (const reg of localConfig.registries) {
+    mergedRegistriesMap.set(reg.url.replace(/\/$/, ""), reg);
+  }
+
+  // If both configurations were empty, fallback to default registries
+  const mergedRegistries = Array.from(mergedRegistriesMap.values());
+  return {
+    registries: mergedRegistries.length > 0 ? mergedRegistries : DEFAULT_CONFIG.registries,
+  };
 }
 
 /**
- * Saves the global configuration.
+ * Saves configuration to the appropriate file.
  */
-export async function saveConfig(config: DepmanConfig): Promise<void> {
-  const file = Bun.file(CONFIG_FILE);
+export async function saveConfig(
+  config: DepmanConfig,
+  cwd: string = process.cwd(),
+  scope?: "global" | "local"
+): Promise<void> {
+  const localConfigFile = join(cwd, ".depman.json");
+  
+  let targetFile = GLOBAL_CONFIG_FILE;
+  if (scope === "local") {
+    targetFile = localConfigFile;
+  } else if (scope === "global") {
+    targetFile = GLOBAL_CONFIG_FILE;
+  } else {
+    // Auto-detect: if local config exists, save to local config, otherwise global
+    if (existsSync(localConfigFile)) {
+      targetFile = localConfigFile;
+    }
+  }
+
+  // Ensure target directory exists
+  const dir = dirname(targetFile);
+  if (!existsSync(dir)) {
+    mkdirSync(dir, { recursive: true });
+  }
+
+  const file = Bun.file(targetFile);
   await Bun.write(file, JSON.stringify(config, null, 2));
 }
 

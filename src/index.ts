@@ -13,6 +13,9 @@ Usage:
   depman sync <package> <version>     Sync a package version from source registry to local registry
   depman help, -h, --help             Show this help message
 
+Global Options:
+  --cwd <path>                        Specify the workspace directory (default: current directory)
+
 Options for 'check':
   --fail-on-unused                    Exit with non-zero code if unused dependencies are found
   --fail-on-undeclared                Exit with non-zero code if undeclared dependencies are found
@@ -29,12 +32,34 @@ Options for 'sync':
 
 async function main() {
   const args = process.argv.slice(2);
+
+  let cwd = process.cwd();
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i];
+    if (arg === undefined) continue;
+
+    if (arg === "--cwd") {
+      if (i + 1 < args.length) {
+        const nextVal = args[i + 1];
+        if (nextVal !== undefined) {
+          cwd = nextVal;
+          args.splice(i, 2);
+          i--;
+        }
+      }
+    } else if (arg.startsWith("--cwd=")) {
+      cwd = arg.substring(6);
+      args.splice(i, 1);
+      i--;
+    }
+  }
+
   const command = args[0];
 
   if (!command) {
     // Start interactive TUI
     const engine = new TuiEngine();
-    const dashboard = new TuiDashboard(engine);
+    const dashboard = new TuiDashboard(engine, cwd);
     engine.start();
     await dashboard.init();
     return;
@@ -46,7 +71,7 @@ async function main() {
   }
 
   if (command === "check") {
-    const options: any = {};
+    const options: any = { cwd };
     for (let i = 1; i < args.length; i++) {
       const arg = args[i];
       if (arg === "--fail-on-unused") {
@@ -70,7 +95,7 @@ async function main() {
   }
 
   if (command === "list") {
-    await cliList();
+    await cliList({ cwd });
     return;
   }
 
@@ -83,7 +108,7 @@ async function main() {
       process.exit(1);
     }
 
-    const options: any = {};
+    const options: any = { cwd };
     for (let i = 3; i < args.length; i++) {
       const arg = args[i];
       if (arg === "--src") {

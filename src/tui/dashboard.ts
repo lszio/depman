@@ -54,13 +54,16 @@ export class TuiDashboard {
   // Registry Config Fields
   private registryFields = ["Registry Name", "URL", "Auth Token (Optional)"];
 
-  constructor(engine: TuiEngine) {
+  private cwd: string;
+
+  constructor(engine: TuiEngine, cwd: string = process.cwd()) {
     this.engine = engine;
-    this.addLog("depman started. Initializing...");
+    this.cwd = cwd;
+    this.addLog(`depman started. Workspace CWD: ${cwd}`);
   }
 
   async init() {
-    this.config = await loadConfig();
+    this.config = await loadConfig(this.cwd);
     this.addLog("Configuration loaded.");
 
     // Initial workspaces scan
@@ -85,7 +88,7 @@ export class TuiDashboard {
 
   private async scanForProjects() {
     this.addLog("Scanning workspaces for projects...");
-    this.projectPaths = await scanWorkspaces(this.config.workspaces);
+    this.projectPaths = await scanWorkspaces([this.cwd]);
     this.addLog(`Found ${this.projectPaths.length} project(s).`);
     this.selectedProjectPathIndex = 0;
     this.selectedProjectOffset = 0;
@@ -123,7 +126,7 @@ export class TuiDashboard {
             token: this.rcConfig.tokens[this.rcConfig.registry] || "",
           };
           this.config.registries.push(newReg);
-          await saveConfig(this.config);
+          await saveConfig(this.config, this.cwd);
           this.addLog(`Imported registry '${newReg.url}' from local .npmrc.`);
         }
       }
@@ -703,7 +706,7 @@ export class TuiDashboard {
         if (this.modalSelectIndex < this.config.registries.length && this.config.registries.length > 1) {
           const removed = this.config.registries.splice(this.modalSelectIndex, 1)[0];
           if (removed) {
-            await saveConfig(this.config);
+            await saveConfig(this.config, this.cwd);
             this.addLog(`Removed registry '${removed.name}'.`);
             this.modalSelectIndex = 0;
             this.draw();
@@ -1057,7 +1060,7 @@ export class TuiDashboard {
       this.addLog(`Updated registry: ${name}`);
     }
 
-    await saveConfig(this.config);
+    await saveConfig(this.config, this.cwd);
     this.activeModal = "none";
     this.modalSelectIndex = 0;
     this.draw();
@@ -1127,7 +1130,7 @@ export class TuiDashboard {
     if (this.projectPaths.length === 0) {
       this.engine.writeString(
         2, 5,
-        "No package.json files found. Add directories to workspaces in Config [C].",
+        `No package.json files found in workspace: ${this.cwd}`,
         TuiEngine.FG_WARNING
       );
       return;
@@ -1287,13 +1290,8 @@ export class TuiDashboard {
     const leftColW = Math.floor(w * 0.45);
     
     // Draw Workspaces
-    this.engine.writeString(2, 5, "Configured Workspaces:", TuiEngine.BOLD + TuiEngine.FG_HIGHLIGHT);
-    for (let i = 0; i < this.config.workspaces.length; i++) {
-      const ws = this.config.workspaces[i];
-      if (ws) {
-        this.engine.writeString(4, 6 + i, `- ${ws}`, TuiEngine.FG_PRIMARY);
-      }
-    }
+    this.engine.writeString(2, 5, "Active Workspace:", TuiEngine.BOLD + TuiEngine.FG_HIGHLIGHT);
+    this.engine.writeString(4, 6, `${this.cwd}`, TuiEngine.FG_PRIMARY);
 
     // Draw Registries List on right
     const regX = leftColW + 2;
