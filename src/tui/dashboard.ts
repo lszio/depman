@@ -129,7 +129,7 @@ export class TuiDashboard {
       }
 
       // Fetch versions for the first package in the list
-      await this.triggerFetchVersions();
+      this.triggerFetchVersions();
 
     } catch (e: any) {
       this.addLog(`Error loading project: ${e.message}`);
@@ -456,7 +456,7 @@ export class TuiDashboard {
             }
             this.detailsScrollOffset = 0;
             this.draw();
-            await this.triggerFetchVersions();
+            this.triggerFetchVersions();
           }
           break;
         case "\x1b[B": // Down
@@ -469,7 +469,7 @@ export class TuiDashboard {
             }
             this.detailsScrollOffset = 0;
             this.draw();
-            await this.triggerFetchVersions();
+            this.triggerFetchVersions();
           }
           break;
         case "g":
@@ -478,7 +478,7 @@ export class TuiDashboard {
             this.selectedDepOffset = 0;
             this.detailsScrollOffset = 0;
             this.draw();
-            await this.triggerFetchVersions();
+            this.triggerFetchVersions();
           }
           break;
         case "G":
@@ -487,7 +487,7 @@ export class TuiDashboard {
             this.selectedDepOffset = Math.max(0, this.dependenciesList.length - listHeight);
             this.detailsScrollOffset = 0;
             this.draw();
-            await this.triggerFetchVersions();
+            this.triggerFetchVersions();
           }
           break;
         case "\x04": // Ctrl+D (half page down)
@@ -499,7 +499,7 @@ export class TuiDashboard {
             }
             this.detailsScrollOffset = 0;
             this.draw();
-            await this.triggerFetchVersions();
+            this.triggerFetchVersions();
           }
           break;
         case "\x15": // Ctrl+U (half page up)
@@ -511,7 +511,7 @@ export class TuiDashboard {
             }
             this.detailsScrollOffset = 0;
             this.draw();
-            await this.triggerFetchVersions();
+            this.triggerFetchVersions();
           }
           break;
         case " ": // Space
@@ -939,7 +939,7 @@ export class TuiDashboard {
     this.currentProject = await loadProject(path);
     this.refreshDepsList();
     this.selectedDepIndex = Math.min(this.selectedDepIndex, this.dependenciesList.length - 1);
-    await this.triggerFetchVersions();
+    this.triggerFetchVersions();
   }
 
   // --- Registry Sync Operations ---
